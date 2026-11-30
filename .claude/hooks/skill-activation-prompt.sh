@@ -8,12 +8,13 @@ source "$SCRIPT_DIR/lib/hook-env.sh" 2>/dev/null || true
 
 log_hook_activation "skill-activation" "UserPromptSubmit" 2>/dev/null || true
 
-# Use global hooks directory (portable)
-cd "${GLOBAL_HOOKS_DIR:-$HOME/.claude/hooks}"
+# Prefer repo hooks dir, fall back to global hooks directory (portable)
+cd "$SCRIPT_DIR" 2>/dev/null || cd "${GLOBAL_HOOKS_DIR:-$HOME/.claude/hooks}"
 
 # Use pre-compiled JS for speed (or tsx for dev)
 if [ -f "skill-activation-prompt.js" ]; then
   cat | node skill-activation-prompt.js
 else
   cat | npx tsx skill-activation-prompt.ts 2>/dev/null || cat | node skill-activation-prompt.js
+fi
 fi
