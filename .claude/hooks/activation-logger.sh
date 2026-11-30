@@ -4,7 +4,8 @@
 
 HOOK_NAME="$1"
 EVENT_TYPE="${2:-unknown}"
-LOG_DIR="$HOME/.claude/projects/-mnt-c-Users-Frank-FrankX/logs"
+PROJECT_KEY=$(echo "${CLAUDE_PROJECT_DIR:-$PWD}" | sed 's#/#-#g')
+LOG_DIR="$HOME/.claude/projects/$PROJECT_KEY/logs"
 LOG_FILE="$LOG_DIR/hook-activity.jsonl"
 MAX_LINES=10000  # Rolling log limit
 
