@@ -322,9 +322,12 @@ def search(
     start = 0
     if cursor:
         try:
+        try:
             marker = json.loads(cursor)
         except json.JSONDecodeError as error:
             raise ValueError("Invalid search cursor") from error
+        if not isinstance(marker, dict):
+            raise ValueError("Invalid search cursor")
         if marker.get("generation") != measurement["generation"]:
             return {"ok": False, "code": "index_changed", "searched": measurement}
         start = next(
