@@ -126,7 +126,7 @@ sbo-ingest recent.jsonl
 
 ## Re-ingest behavior
 
-Files are overwritten if you run ingest twice on the same conversation. The brain file's `imported` frontmatter updates; the private file's `imported` updates too. Conversation IDs are stable, so no duplication.
+Re-running ingest on the same conversation preserves curated work: the raw source file is refreshed with an atomic replace, while an existing brain note with the same conversation ID is kept. Brain notes are never overwritten by a re-ingest. Duplicate conversation IDs within one export fail closed instead of silently dropping data; conversation IDs are otherwise stable, so a re-ingest does not fork a second note.
 
 ## Phase 2 — when MCP-to-MCP memory bridges exist
 
