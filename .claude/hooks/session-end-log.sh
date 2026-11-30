@@ -2,12 +2,15 @@
 # Auto-log session to global AI sessions file
 # Triggered at end of significant Claude Code sessions
 
-GLOBAL_LOG="/mnt/c/Users/Frank/docs/AI_GLOBAL_SESSIONS.md"
+GLOBAL_LOG="${HOME}/docs/AI_GLOBAL_SESSIONS.md"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M')
 PROJECT="FrankX"
 
 # Get the session summary from environment or stdin
 SESSION_SUMMARY="${1:-Unspecified session work}"
+
+# Ensure log directory exists before writing
+mkdir -p "$(dirname "$GLOBAL_LOG")"
 
 # Append to global log
 cat >> "$GLOBAL_LOG" << EOF
