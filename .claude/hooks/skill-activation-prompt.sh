@@ -17,4 +17,3 @@ if [ -f "skill-activation-prompt.js" ]; then
 else
   cat | npx tsx skill-activation-prompt.ts 2>/dev/null || cat | node skill-activation-prompt.js
 fi
-fi
