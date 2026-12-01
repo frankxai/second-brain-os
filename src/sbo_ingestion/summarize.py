@@ -86,11 +86,7 @@ def summarize(
         ],
         messages=[{"role": "user", "content": _conversation_to_user_message(convo)}],
     )
-    text = ""
-    for block in response.content:
-        if getattr(block, "type", None) == "text":
-            text = block.text
-            break
+    text = response.content[0].text if response.content else ""
     return _parse_summary_or_fallback(text, fallback_title=convo.title)
 
 
