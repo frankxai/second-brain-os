@@ -322,7 +322,6 @@ def search(
     start = 0
     if cursor:
         try:
-        try:
             marker = json.loads(cursor)
         except json.JSONDecodeError as error:
             raise ValueError("Invalid search cursor") from error
