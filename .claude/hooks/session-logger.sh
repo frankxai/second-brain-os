@@ -27,6 +27,7 @@ case "$HARNESS" in
 esac
 
 # Create session entry (portable)
+mkdir -p "$(dirname "$GLOBAL_LOG")"
 cat >> "$GLOBAL_LOG" << EOF
 
 ---

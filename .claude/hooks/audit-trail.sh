@@ -25,18 +25,18 @@ audit_tool() {
   local target="$2"
   local outcome="${3:-ok}"
 
-  python3 -c "
-import json, datetime, os
+  python3 -c '
+import json, datetime, os, sys
 entry = {
-    'ts': datetime.datetime.now().isoformat(),
-    'event': 'tool_use',
-    'tool': '$tool',
-    'target': '''$target'''[:200],
-    'outcome': '$outcome',
-    'session': os.environ.get('CLAUDE_SESSION_ID', 'unknown')[:20]
+    "ts": datetime.datetime.now().isoformat(),
+    "event": "tool_use",
+    "tool": sys.argv[1],
+    "target": sys.argv[2][:200],
+    "outcome": sys.argv[3],
+    "session": os.environ.get("CLAUDE_SESSION_ID", "unknown")[:20]
 }
-print(json.dumps(entry, separators=(',', ':')))
-" >> "$AUDIT_FILE" 2>/dev/null
+print(json.dumps(entry, separators=(",", ":")))
+' "$tool" "$target" "$outcome" >> "$AUDIT_FILE" 2>/dev/null
   return 0
 }
 
