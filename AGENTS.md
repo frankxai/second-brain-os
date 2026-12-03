@@ -47,3 +47,9 @@ Installed via `@frankx/second-brain-pro` npm package on purchase. Not in this OS
 ## Built on SIP
 
 All agents emit SIP attestation blocks on artifact creation. Validity disclosures are non-removable.
+
+## Skill spine
+
+Four owned skills are canonical in this repo's skill directory: `ambition` (Altitude/Depth/Range), `spec-spine` (only spec entry point), `outside-judge` (only authority on done; evidence ladder 0-5), `agent-loop` (PLAN -> BUILD -> VERIFY -> RECORD, state at `.loop/<slug>.md`).
+
+Upstream is vendored and pinned, not copied: `addyosmani/agent-skills` 0.6.19 and `cursor/plugins/pstack`. Routers `pstack` and `agent-skills` index them.
