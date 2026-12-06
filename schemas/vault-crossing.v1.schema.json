@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/frankxai/second-brain-os/schemas/vault-crossing.v1.schema.json",
+  "title": "Second Brain OS Vault Crossing Contract v1",
+  "description": "Formal contract for vault-crossing memory records. Enforces visibility ('private' | 'shareable'), observation-vs-interpretation separation, zero clinical diagnosis or treatment terms in observations, and zero raw secrets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "note_id",
+    "source_path",
+    "visibility",
+    "record_type",
+    "observation",
+    "observation_interpretation_separated",
+    "secrets_clean",
+    "clinical_terms_clean"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "vault-crossing.v1",
+      "description": "Contract version identifier."
+    },
+    "note_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Deterministic identifier for the source note."
+    },
+    "source_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$)).+$",
+      "description": "Relative POSIX path within the scanned non-private vault."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["private", "shareable"],
+      "description": "Explicit boundary gate. Only 'shareable' records may cross into host context packets."
+    },
+    "record_type": {
+      "type": "string",
+      "enum": ["observation", "interpretation", "composite"],
+      "description": "Distinguishes factual observation records from interpretations or explicitly separated composite records."
+    },
+    "observation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Directly observed facts only. Must stay separate from interpretation and contain zero clinical diagnosis/treatment terms or raw secrets.",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{4,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{6,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{6,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])AKIA[0-9A-Z]{8,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{8,}"
+          },
+          {
+            "pattern": "(?i)(?:^|\\n)\\s*(?:export\\s+)?[A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|AUTH_KEY)\\s*=\\s*\\S+"
+          },
+          {
+            "pattern": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+          },
+          {
+            "pattern": "(?i)\\b(?:diagnosed with|clinical diagnosis|diagnosis of|differential diagnosis|diagnostic criteria|meets criteria for|depressive disorder|anxiety disorder|bipolar disorder|panic disorder|obsessive-compulsive disorder|post-traumatic stress disorder|borderline personality disorder|eating disorder|substance use disorder|clinical depression|mental disorder|mental illness|psychiatric|psychopathology|dsm-?5|dsm-?iv|icd-?1[01]|comorbidity|prognosis|etiology|prescribed|prescription|medication|dosage|antidepressant|ssri|snri|antipsychotic|benzodiazepine|mood stabilizer|psychotherapy|cognitive behavioral therapy|clinical treatment|treatment plan|medical advice|therapeutic intervention)\\b"
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "type": ["string", "null"],
+      "description": "Optional reflective interpretation kept structurally separate from observation. Must contain zero raw secrets.",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{4,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{6,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{6,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])AKIA[0-9A-Z]{8,}"
+          },
+          {
+            "pattern": "(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{8,}"
+          },
+          {
+            "pattern": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+          }
+        ]
+      }
+    },
+    "observation_interpretation_separated": {
+      "type": "boolean",
+      "const": true,
+      "description": "Confirms observation and interpretation are maintained in distinct fields/sections."
+    },
+    "secrets_clean": {
+      "type": "boolean",
+      "const": true,
+      "description": "Confirms zero raw secrets or .env credentials were detected."
+    },
+    "clinical_terms_clean": {
+      "type": "boolean",
+      "const": true,
+      "description": "Confirms zero clinical diagnosis or treatment terms appear in observation records."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "target_hosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["claude", "codex", "gemini", "opencode", "hermes", "chatgpt"]
+      },
+      "uniqueItems": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "visibility": { "const": "private" }
+        },
+        "required": ["visibility"]
+      },
+      "then": {
+        "properties": {
+          "target_hosts": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}
