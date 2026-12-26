@@ -344,10 +344,14 @@ def ingest(
     active_filter = (
         privacy_filter if privacy_filter is not None and privacy_filter.active else None
     )
-    if active_filter is not None and effective_mode == "dry-run":
+    if (
+        privacy_filter is not None
+        and (privacy_filter.active or privacy_filter.configured)
+        and effective_mode == "dry-run"
+    ):
         return _preview_privacy_filter(
             export_path,
-            active_filter,
+            privacy_filter,
             format=format,
             account_scope=account_scope,
         )
@@ -576,8 +580,9 @@ def _ingest_file_unlocked(
         write_index(index_convos, brain_root=brain_root, platform=platform)
 
     # High-signal memory export, if the source export shipped a memories.json.
+    # Disabled during filtered runs because companion memories have no ID/topic review gate yet.
     found = _find_memories(export_path, memories_path)
-    if found is not None:
+    if found is not None and privacy_filter is None:
         memories_handler.write_memory_export(found, brain_root=brain_root, platform=platform)
 
     preserved_count = sum(result.brain_preserved for result in results)
@@ -1225,7 +1230,7 @@ def cli(
     if effective_mode == "agent":
         click.echo("[sbo] AGENT mode: stubs written. Run /distill-inbox in your coding-agent.")
     elif effective_mode == "dry-run":
-        if privacy_filter.active:
+        if privacy_filter.active or privacy_filter.configured:
             click.echo("[sbo] DRY-RUN (privacy preview): no files written.")
         else:
             click.echo("[sbo] DRY-RUN: no API call; stub summaries; no follow-up expected.")

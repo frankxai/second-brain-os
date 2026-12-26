@@ -192,7 +192,7 @@ def test_load_id_filter_bare_ids_comments_and_platform_prefixes(tmp_path: Path) 
 
     ids, digest, _ = load_id_filter(path)
 
-    assert ids == frozenset({"chatgpt:conv-a", "conv-a", "conv-b", "conv-c"})
+    assert ids == frozenset({"chatgpt:conv-a", "conv-b", "conv-c"})
     assert digest == hashlib.sha256(raw).hexdigest()
 
 
@@ -202,7 +202,7 @@ def test_load_id_filter_csv_prefix_and_headerless(tmp_path: Path) -> None:
         "id,label\nchatgpt:11111111-1111-4111-8111-111111111111,keep\n", encoding="utf-8"
     )
     ids = load_id_filter(csv_path)[0]
-    assert "11111111-1111-4111-8111-111111111111" in ids
+    assert "11111111-1111-4111-8111-111111111111" not in ids
     assert "chatgpt:11111111-1111-4111-8111-111111111111" in ids
 
     headerless = tmp_path / "headerless.csv"
@@ -225,7 +225,7 @@ def test_load_id_filter_empty_and_comment_only(tmp_path: Path) -> None:
 
 
 def test_normalize_identifier_handles_prefixes() -> None:
-    assert normalize_identifier("chatgpt:abc") == frozenset({"chatgpt:abc", "abc"})
+    assert normalize_identifier("chatgpt:abc") == frozenset({"chatgpt:abc"})
     assert normalize_identifier("abc") == frozenset({"abc"})
     assert normalize_identifier("urn:uuid:1234") == frozenset({"urn:uuid:1234"})
     assert normalize_identifier("   ") == frozenset()
@@ -949,3 +949,141 @@ def test_platform_prefix_propagates_from_conversation_object() -> None:
     kept, stats = filter_chatgpt_conversations([convo], flt)
     assert len(kept) == 1
     assert stats["kept"] == 1
+
+
+def test_direct_constructor_enforces_require_filter() -> None:
+    with pytest.raises(ValueError, match="require_filter=True"):
+        ExportPrivacyFilter(require_filter=True)
+
+
+def test_empty_denylist_with_dry_run_still_previews_with_zero_writes(tmp_path: Path) -> None:
+    from sbo_ingestion.ingest import ingest
+
+    brain_root = tmp_path / "brain"
+    private_root = tmp_path / "private"
+    brain_root.mkdir()
+    private_root.mkdir()
+    empty_deny = tmp_path / "empty-deny.txt"
+    empty_deny.write_text("# comment only\n\n", encoding="utf-8")
+    export_file = tmp_path / "conversations.json"
+    export_file.write_text(
+        json.dumps([_raw_conversation("c1", "Title", "Hello world.")]),
+        encoding="utf-8",
+    )
+
+    flt = ExportPrivacyFilter.from_options(exclude_ids=empty_deny)
+    assert flt.active is False
+    assert flt.configured is True
+    assert (
+        ingest(
+            export_file,
+            brain_root=brain_root,
+            private_root=private_root,
+            dry_run=True,
+            format="chatgpt",
+            privacy_filter=flt,
+        )
+        == []
+    )
+    assert list(brain_root.rglob("*")) == []
+    assert list(private_root.rglob("*")) == []
+
+
+def test_filtered_import_skips_companion_memories_json(tmp_path: Path) -> None:
+    from sbo_ingestion.ingest import ingest
+
+    brain_root = tmp_path / "brain"
+    private_root = tmp_path / "private"
+    brain_root.mkdir()
+    private_root.mkdir()
+    export_file = tmp_path / "conversations.json"
+    export_file.write_text(
+        json.dumps([_raw_conversation("c-deny", "Denied", "Should skip.")]),
+        encoding="utf-8",
+    )
+    (tmp_path / "memories.json").write_text(
+        json.dumps({"conversations_memory": "Sensitive companion memory"}),
+        encoding="utf-8",
+    )
+
+    flt = ExportPrivacyFilter.from_options(exclude_ids={"c-deny"}, require_filter=True)
+    ingest(
+        export_file,
+        brain_root=brain_root,
+        private_root=private_root,
+        mode="agent",
+        format="chatgpt",
+        privacy_filter=flt,
+    )
+    assert not list(brain_root.rglob("*_memory-export.md"))
+
+
+def test_production_chatgpt_parser_handles_childrenless_export(tmp_path: Path) -> None:
+    from sbo_ingestion.handlers.chatgpt import parse_export
+
+    export_file = tmp_path / "conversations.json"
+    export_file.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "cl-1",
+                    "title": "Children-less Dec 2026 thread",
+                    "create_time": 1766000000,
+                    "update_time": 1766000100,
+                    "current_node": "n2",
+                    "mapping": {
+                        "n0": {"id": "n0", "message": None, "parent": None},
+                        "n1": {
+                            "id": "n1",
+                            "parent": "n0",
+                            "message": {
+                                "id": "m1",
+                                "author": {"role": "user"},
+                                "create_time": 1766000001,
+                                "content": {"content_type": "text", "parts": ["Prompt one"]},
+                            },
+                        },
+                        "n2": {
+                            "id": "n2",
+                            "parent": "n1",
+                            "message": {
+                                "id": "m2",
+                                "author": {"role": "assistant"},
+                                "create_time": 1766000002,
+                                "content": {"content_type": "text", "parts": ["Reply two"]},
+                            },
+                        },
+                    },
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    convo = next(parse_export(export_file))
+    assert convo.source_graph is not None
+    assert convo.source_graph.diagnostics == ()
+    assert [m.text for m in convo.messages] == ["Prompt one", "Reply two"]
+
+
+def test_redaction_covers_quoted_spaces_and_lowercase_auth() -> None:
+    text = (
+        'password="correct horse battery staple" and '
+        "Authorization: Bearer abcdefghijklmnop and "
+        "Authorization: Basic dXNlcjpwYXNzMTIz"
+    )
+    redacted, count = redact_credentials_with_count(text)
+    assert count == 3
+    assert "correct horse" not in redacted
+    assert "abcdefghijklmnop" not in redacted
+    assert "dXNlcjpwYXNzMTIz" not in redacted
+    # Idempotence check
+    redacted2, count2 = redact_credentials_with_count(redacted)
+    assert redacted2 == redacted
+    assert count2 == 0
+
+
+def test_platform_prefixed_rule_does_not_bleed_across_providers() -> None:
+    flt = ExportPrivacyFilter.from_options(exclude_ids={"claude.ai:shared-id"})
+    assert flt.check("shared-id", platform="claude.ai").status == STATUS_SKIP_EXCLUDED
+    assert flt.check("shared-id", platform="claude").status == STATUS_SKIP_EXCLUDED
+    assert flt.check("shared-id", platform="chatgpt").status == STATUS_KEEP

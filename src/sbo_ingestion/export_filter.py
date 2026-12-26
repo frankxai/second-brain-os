@@ -51,20 +51,19 @@ MAX_CLASSIFY_BYTES = 24 * 1024
 # Identifier files
 # --------------------------------------------------------------------------
 
-_PLATFORM_PREFIXES = frozenset(
-    {
-        "anthropic",
-        "chat-gpt",
-        "chatgpt",
-        "claude",
-        "claude.ai",
-        "claude-ai",
-        "claude_ai",
-        "kura",
-        "openai",
-        "sbo",
-    }
-)
+_CANONICAL_PLATFORMS = {
+    "anthropic": "anthropic",
+    "chat-gpt": "chatgpt",
+    "chatgpt": "chatgpt",
+    "openai": "chatgpt",
+    "claude": "claude.ai",
+    "claude.ai": "claude.ai",
+    "claude-ai": "claude.ai",
+    "claude_ai": "claude.ai",
+    "kura": "kura",
+    "sbo": "sbo",
+}
+_PLATFORM_PREFIXES = frozenset(_CANONICAL_PLATFORMS)
 _PLATFORM_ID = re.compile(
     r"^(?P<platform>[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*):(?P<rest>\S+)$"
 )
@@ -73,24 +72,28 @@ _ID_HEADERS = frozenset({"id", "conversationid", "threadid"})
 _LABEL_HEADERS = frozenset({"label", "decision", "verdict"})
 
 
-def normalize_identifier(raw: str) -> frozenset[str]:
-    """Return the lookup forms for one identifier.
+def _canonical_platform(name: str) -> str:
+    low = name.strip().casefold()
+    return _CANONICAL_PLATFORMS.get(low, low)
 
-    A bare ID yields itself. A ``platform:id`` token with a known platform
-    prefix yields both the prefixed token and the bare ID, so an allowlist
-    written as ``chatgpt:<id>`` still matches a conversation whose ID is
-    ``<id>``.
+
+def normalize_identifier(raw: str) -> frozenset[str]:
+    """Return canonical lookup forms for one identifier.
+
+    A bare ID yields itself (matches across platforms). A ``platform:id`` token
+    with a known platform prefix yields ONLY the canonical prefixed token
+    (e.g. ``claude:abc`` -> ``claude.ai:abc``), so an explicitly namespaced
+    rule never bleeds onto the same bare ID on another provider.
     """
     value = raw.strip().lstrip("\ufeff").strip()
     if not value:
         return frozenset()
-    forms = {value}
     match = _PLATFORM_ID.match(value)
     if match and match.group("platform").casefold() in _PLATFORM_PREFIXES:
         rest = match.group("rest").strip()
         if rest:
-            forms.add(rest)
-    return frozenset(forms)
+            return frozenset({f"{_canonical_platform(match.group('platform'))}:{rest}"})
+    return frozenset({value})
 
 
 def _norm_header(cell: str) -> str:
@@ -366,13 +369,29 @@ _KV_SECRET = re.compile(
     r"|client[\s_-]?secret|access[\s_-]?token|refresh[\s_-]?token|auth[\s_-]?token|token)\b"
     r"(?P<key_quote>['\"]?)"
     r"(?P<sep>\s*[:=]\s*)"
-    r"(?P<quote>['\"]?)"
-    r"(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)"
-    r"(?P<value>[^\s'\",;]{4,})"
-    r"(?P=quote)"
+    r"(?:"
+    r"(?P<q>['\"])(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<qval>[^'\"]{4,})(?P=q)"
+    r"|"
+    r"(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<value>[^\s'\",;]{4,})"
+    r")"
 )
-_BEARER = re.compile(r"\b(Bearer)(\s+)(?!\[REDACTED:)(?!(?-i:[a-z]+)\b)([A-Za-z0-9._~+/=-]{8,}=*)")
-_BASIC = re.compile(r"\b(Basic)(\s+)(?!\[REDACTED:)(?!(?-i:[a-z]+)\b)([A-Za-z0-9+/]{8,}={0,2})")
+_AUTH_PROSE_SKIP = (
+    r"(?:token|auth|authentication|credentials?|header|value|scheme|flow|mode|prefix|string)\b"
+)
+_AUTH_HEADER_SECRET = re.compile(
+    r"(?i)(\bauthorization\s*[:=]\s*['\"]?(?:bearer|basic)\s+)"
+    r"(?!\[REDACTED:)([A-Za-z0-9._~+/=-]{8,}=*)"
+)
+_BEARER = re.compile(
+    rf"(?i)\b(Bearer)(\s+)(?!\[REDACTED:)(?!{_AUTH_PROSE_SKIP})"
+    r"(?:(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}=*"
+    r"|(?-i:[A-Z][a-z]+[A-Z]|[a-z]+[A-Z])[A-Za-z0-9._~+/=-]{6,}=*)"
+)
+_BASIC = re.compile(
+    rf"(?i)\b(Basic)(\s+)(?!\[REDACTED:)(?!{_AUTH_PROSE_SKIP})"
+    r"(?:(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}"
+    r"|(?-i:[A-Z][a-z]+[A-Z]|[a-z]+[A-Z])[A-Za-z0-9+/]{6,}={0,2})"
+)
 _TOKEN_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-(?:ant|proj|live)-[A-Za-z0-9_-]{8,}"), "[REDACTED:api_key]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}"), "[REDACTED:github_token]"),
@@ -388,13 +407,14 @@ _TOKEN_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def _kv_replacement(match: re.Match[str]) -> str:
+    quote = match.group("q") or ""
     return (
         match.group("key")
         + match.group("key_quote")
         + match.group("sep")
-        + match.group("quote")
+        + quote
         + "[REDACTED:secret]"
-        + match.group("quote")
+        + quote
     )
 
 
@@ -415,6 +435,8 @@ def redact_credentials_with_count(text: str) -> tuple[str, int]:
     text, count = _URL_CREDENTIALS.subn(r"\1[REDACTED:password]\3", text)
     total += count
     text, count = _KV_SECRET.subn(_kv_replacement, text)
+    total += count
+    text, count = _AUTH_HEADER_SECRET.subn(r"\1[REDACTED:token]", text)
     total += count
     text, count = _BEARER.subn(r"\1\2[REDACTED:token]", text)
     total += count
@@ -492,7 +514,7 @@ def _identifier_candidates(identifier: object, *, platform: str = "chatgpt") -> 
         if isinstance(value, str):
             candidates.update(normalize_identifier(value))
     if platform:
-        prefix = platform.casefold()
+        prefix = _canonical_platform(platform)
         candidates.update(f"{prefix}:{value}" for value in list(candidates) if ":" not in value)
     return candidates
 
@@ -511,6 +533,7 @@ class ExportPrivacyFilter:
     private_guard: bool = False
     require_filter: bool = False
     sources: tuple[FilterSource, ...] = ()
+    configured: bool = False
 
     def __post_init__(self) -> None:
         if self.allow_ids is not None and not isinstance(self.allow_ids, frozenset):
@@ -519,6 +542,18 @@ class ExportPrivacyFilter:
             object.__setattr__(self, "exclude_ids", frozenset())
         elif not isinstance(self.exclude_ids, frozenset):
             object.__setattr__(self, "exclude_ids", frozenset(self.exclude_ids))
+        if self.require_filter and self.allow_ids is None and not self.exclude_ids:
+            raise ValueError(
+                "require_filter=True but no privacy filter was supplied; "
+                "pass an allowlist or a non-empty denylist"
+            )
+        if not self.configured and (
+            self.allow_ids is not None
+            or bool(self.exclude_ids)
+            or self.private_guard
+            or self.require_filter
+        ):
+            object.__setattr__(self, "configured", True)
 
     @property
     def active(self) -> bool:
@@ -547,17 +582,19 @@ class ExportPrivacyFilter:
         sources: list[FilterSource] = []
         allow_set = _coerce_ids(allow_ids, role="allow", keep_labels=keep_labels, sources=sources)
         exclude_set = _coerce_ids(exclude_ids, role="exclude", keep_labels=None, sources=sources)
-        if require_filter and allow_set is None and not exclude_set:
-            raise ValueError(
-                "require_filter=True but no privacy filter was supplied; "
-                "pass an allowlist or a non-empty denylist"
-            )
+        configured = (
+            allow_ids is not None
+            or exclude_ids is not None
+            or bool(private_guard)
+            or bool(require_filter)
+        )
         return cls(
             allow_ids=allow_set,
             exclude_ids=exclude_set if exclude_set is not None else frozenset(),
             private_guard=bool(private_guard),
             require_filter=bool(require_filter),
             sources=tuple(sources),
+            configured=configured,
         )
 
     def check(

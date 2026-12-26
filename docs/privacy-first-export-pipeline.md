@@ -16,7 +16,12 @@ Two vaults, two jobs:
 
 The filter has one goal: decide, per conversation, whether it may enter the
 pipeline at all. Anything skipped is never written to `brain/`, never written
-to `private/`, and never sent to a summarizer.
+as a per-conversation note in `private/`, never logged in `audit.jsonl`, and
+never sent to a summarizer. Companion `memories.json` auto-export is disabled
+during filtered imports until memories have their own review gate. For ChatGPT
+ZIP imports, the byte-exact source archive backup under
+`private/_distill/chatgpt/exports/` retains the full original ZIP strictly
+inside `private/` for batch provenance; never deploy `private/`.
 
 ## 1. Export
 
@@ -169,9 +174,11 @@ Details that matter in practice:
   second pass reports zero replacements.
 - It skips code references such as `os.environ[...]` and `process.env`, and
   ordinary prose such as "password reset flow".
-- Redaction applies to the conversation title and message text. The source
-  snapshot in `private/` stays byte-exact. Redaction reduces accidental
-  exposure; it does not replace the allowlist or the deploy guard.
+- Redaction applies to the conversation title and message projection written
+  to `brain/` and per-conversation notes. Raw `source_graph` provenance and
+  the batch source ZIP snapshot stay strictly confined to `private/`. Redaction
+  reduces accidental exposure; it does not replace the allowlist or the deploy
+  guard.
 - The filter reports the number of replacements per import. A sudden rise is
   worth reading before continuing.
 
