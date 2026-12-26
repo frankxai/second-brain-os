@@ -341,17 +341,15 @@ def ingest(
             brain_indexes=capture_indexes,
         )
 
-    active_filter = (
-        privacy_filter if privacy_filter is not None and privacy_filter.active else None
+    configured_filter = (
+        privacy_filter
+        if privacy_filter is not None and (privacy_filter.active or privacy_filter.configured)
+        else None
     )
-    if (
-        privacy_filter is not None
-        and (privacy_filter.active or privacy_filter.configured)
-        and effective_mode == "dry-run"
-    ):
+    if configured_filter is not None and effective_mode == "dry-run":
         return _preview_privacy_filter(
             export_path,
-            privacy_filter,
+            configured_filter,
             format=format,
             account_scope=account_scope,
         )
@@ -371,7 +369,7 @@ def ingest(
                 brain_indexes=brain_indexes,
                 format=format,
                 account_scope=account_scope,
-                privacy_filter=active_filter,
+                privacy_filter=configured_filter,
             ))
         except (ValueError, OSError) as error:
             if path.name != "conversation.md":

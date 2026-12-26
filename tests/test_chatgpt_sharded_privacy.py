@@ -1087,3 +1087,51 @@ def test_platform_prefixed_rule_does_not_bleed_across_providers() -> None:
     assert flt.check("shared-id", platform="claude.ai").status == STATUS_SKIP_EXCLUDED
     assert flt.check("shared-id", platform="claude").status == STATUS_SKIP_EXCLUDED
     assert flt.check("shared-id", platform="chatgpt").status == STATUS_KEEP
+
+
+def test_empty_denylist_live_import_skips_companion_memories(tmp_path: Path) -> None:
+    from sbo_ingestion.ingest import ingest
+
+    brain_root = tmp_path / "brain"
+    private_root = tmp_path / "private"
+    brain_root.mkdir()
+    private_root.mkdir()
+    empty_deny = tmp_path / "empty-deny.txt"
+    empty_deny.write_text("# comment only\n", encoding="utf-8")
+    export_file = tmp_path / "conversations.json"
+    export_file.write_text(
+        json.dumps([_raw_conversation("c-1", "Title", "Hello.")]),
+        encoding="utf-8",
+    )
+    (tmp_path / "memories.json").write_text(
+        json.dumps({"conversations_memory": "Private memory"}),
+        encoding="utf-8",
+    )
+    flt = ExportPrivacyFilter.from_options(exclude_ids=empty_deny)
+    assert flt.active is False
+    assert flt.configured is True
+    ingest(
+        export_file,
+        brain_root=brain_root,
+        private_root=private_root,
+        mode="agent",
+        format="chatgpt",
+        privacy_filter=flt,
+    )
+    assert not list(brain_root.rglob("*_memory-export.md"))
+
+
+def test_redaction_handles_apostrophe_json_auth_and_bearer_prose() -> None:
+    sample = (
+        'password="don\'t share this secret" '
+        '{"Authorization": "Bearer lowercasejsontoken"} '
+        "Check the bearer documentation."
+    )
+    redacted, count = redact_credentials_with_count(sample)
+    assert count == 2
+    assert "don't share" not in redacted
+    assert "lowercasejsontoken" not in redacted
+    assert "Check the bearer documentation." in redacted
+    redacted2, count2 = redact_credentials_with_count(redacted)
+    assert redacted2 == redacted
+    assert count2 == 0

@@ -370,7 +370,9 @@ _KV_SECRET = re.compile(
     r"(?P<key_quote>['\"]?)"
     r"(?P<sep>\s*[:=]\s*)"
     r"(?:"
-    r"(?P<q>['\"])(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<qval>[^'\"]{4,})(?P=q)"
+    r'(?P<dq>")(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<dqval>[^"]{4,})"'
+    r"|"
+    r"(?P<sq>')(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<sqval>[^']{4,})'"
     r"|"
     r"(?!\[REDACTED:|os\.environ|process\.env|getenv|\$)(?P<value>[^\s'\",;]{4,})"
     r")"
@@ -379,13 +381,14 @@ _AUTH_PROSE_SKIP = (
     r"(?:token|auth|authentication|credentials?|header|value|scheme|flow|mode|prefix|string)\b"
 )
 _AUTH_HEADER_SECRET = re.compile(
-    r"(?i)(\bauthorization\s*[:=]\s*['\"]?(?:bearer|basic)\s+)"
-    r"(?!\[REDACTED:)([A-Za-z0-9._~+/=-]{8,}=*)"
+    r"(?i)(\bauthorization['\"]?\s*[:=]\s*['\"]?(?:bearer|basic)\s+)"
+    r"(?!\[REDACTED:)([A-Za-z0-9._~+/=-]{7,}[A-Za-z0-9_~+/=-]=*)"
 )
 _BEARER = re.compile(
     rf"(?i)\b(Bearer)(\s+)(?!\[REDACTED:)(?!{_AUTH_PROSE_SKIP})"
-    r"(?:(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}=*"
-    r"|(?-i:[A-Z][a-z]+[A-Z]|[a-z]+[A-Z])[A-Za-z0-9._~+/=-]{6,}=*)"
+    r"(?:(?=[A-Za-z0-9._~+/=-]*[0-9_~+/=-])[A-Za-z0-9._~+/=-]{7,}[A-Za-z0-9_~+/=-]=*"
+    r"|(?=[A-Za-z0-9._~+/=-]*[A-Za-z0-9]\.[A-Za-z0-9])[A-Za-z0-9._~+/=-]{7,}[A-Za-z0-9_~+/=-]=*"
+    r"|(?-i:[A-Z][a-z]+[A-Z]|[a-z]+[A-Z])[A-Za-z0-9._~+/=-]{5,}[A-Za-z0-9_~+/=-]=*)"
 )
 _BASIC = re.compile(
     rf"(?i)\b(Basic)(\s+)(?!\[REDACTED:)(?!{_AUTH_PROSE_SKIP})"
@@ -407,7 +410,7 @@ _TOKEN_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def _kv_replacement(match: re.Match[str]) -> str:
-    quote = match.group("q") or ""
+    quote = match.group("dq") or match.group("sq") or ""
     return (
         match.group("key")
         + match.group("key_quote")
