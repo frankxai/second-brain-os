@@ -74,8 +74,11 @@ class ChatGPTSource:
             children = node.get("children", [])
             if any(c not in mapping or mapping[c].get("parent") != key for c in children):
                 errors.add("inconsistent-children")
-            if parent in mapping and key not in mapping[parent].get("children", []):
-                errors.add("inconsistent-parent")
+            # Dec 2026 sharded exports omit `children` entirely (only id/message/parent).
+            # Check back-edges only when the parent node explicitly declares a `children` list.
+            if parent in mapping and "children" in mapping[parent]:
+                if key not in (mapping[parent].get("children") or []):
+                    errors.add("inconsistent-parent")
         # Iterative walk handles deep exports without Python recursion limits.
         done = set()
         for key in mapping:

@@ -46,11 +46,13 @@ from sbo_ingestion.dual_write import (
     write_index,
     write_pair,
 )
+from sbo_ingestion.export_filter import ExportPrivacyFilter
 from sbo_ingestion.handlers import chatgpt as chatgpt_handler
 from sbo_ingestion.handlers import claude_ai as claude_ai_handler
 from sbo_ingestion.handlers import idea_capture as idea_capture_handler
 from sbo_ingestion.handlers import kura as kura_handler
 from sbo_ingestion.handlers import memories as memories_handler
+from sbo_ingestion.handlers.chatgpt_privacy import iter_filtered_chatgpt_conversations
 from sbo_ingestion.handlers.claude_ai import Conversation
 from sbo_ingestion.summarize import Summary, summarize
 
@@ -298,6 +300,7 @@ def ingest(
     memories_path: Path | None = None,
     format: str | None = None,
     account_scope: str | None = None,
+    privacy_filter: ExportPrivacyFilter | None = None,
 ) -> list[DualWriteResult]:
     """Ingest an export file, a directory of shards, or a glob.
 
@@ -338,6 +341,19 @@ def ingest(
             brain_indexes=capture_indexes,
         )
 
+    configured_filter = (
+        privacy_filter
+        if privacy_filter is not None and (privacy_filter.active or privacy_filter.configured)
+        else None
+    )
+    if configured_filter is not None and effective_mode == "dry-run":
+        return _preview_privacy_filter(
+            export_path,
+            configured_filter,
+            format=format,
+            account_scope=account_scope,
+        )
+
     results: list[DualWriteResult] = []
     brain_indexes: dict[str, dict[str, Path]] = {}
     failures: list[str] = []
@@ -353,6 +369,7 @@ def ingest(
                 brain_indexes=brain_indexes,
                 format=format,
                 account_scope=account_scope,
+                privacy_filter=configured_filter,
             ))
         except (ValueError, OSError) as error:
             if path.name != "conversation.md":
@@ -409,6 +426,7 @@ def _ingest_file_unlocked(
     source_name: str | None = None,
     batch: str = "",
     export_assets: chatgpt_artifacts.ExportAssets | None = None,
+    privacy_filter: ExportPrivacyFilter | None = None,
 ) -> list[DualWriteResult]:
     """Ingest a single export file with an already-resolved mode."""
     normalized_fmt = format.lower().replace("_", "-") if format else None
@@ -452,6 +470,15 @@ def _ingest_file_unlocked(
             selected_members = (export_path.name,)
     else:
         raise ValueError(f"Unsupported format: {fmt}")
+
+    privacy_stats: dict[str, int] = {}
+    if privacy_filter is not None:
+        convos = iter_filtered_chatgpt_conversations(
+            convos,
+            privacy_filter,
+            dry_run=False,
+            stats=privacy_stats,
+        )
 
     source_name = source_name or export_path.name
     artifact_records = []
@@ -536,13 +563,24 @@ def _ingest_file_unlocked(
         # export and have already been written to the private vault.
         index_convos.append(replace(convo, messages=(), source_graph=None))
 
+    if privacy_filter is not None:
+        click.echo(
+            "[sbo] privacy filter: "
+            f"kept {privacy_stats['kept']}/{privacy_stats['total']} "
+            f"(excluded {privacy_stats['skipped_excluded']}, "
+            f"not allowlisted {privacy_stats['skipped_not_allowlisted']}, "
+            f"private {privacy_stats['skipped_private']}, "
+            f"redactions {privacy_stats['redactions']})"
+        )
+
     # Corpus map: newest-first {date, title, summary} table per platform.
     if index_convos and any(not r.source_unchanged for r in results):
         write_index(index_convos, brain_root=brain_root, platform=platform)
 
     # High-signal memory export, if the source export shipped a memories.json.
+    # Disabled during filtered runs because companion memories have no ID/topic review gate yet.
     found = _find_memories(export_path, memories_path)
-    if found is not None:
+    if found is not None and privacy_filter is None:
         memories_handler.write_memory_export(found, brain_root=brain_root, platform=platform)
 
     preserved_count = sum(result.brain_preserved for result in results)
@@ -577,6 +615,57 @@ def _ingest_file_unlocked(
         )
 
     return results
+
+
+def _preview_privacy_filter(
+    export_path: Path,
+    privacy_filter: ExportPrivacyFilter,
+    *,
+    format: str | None = None,
+    account_scope: str | None = None,
+) -> list[DualWriteResult]:
+    """Parse and filter without writing: the zero-write ``--dry-run`` preview."""
+    totals = {
+        "total": 0,
+        "kept": 0,
+        "skipped_excluded": 0,
+        "skipped_not_allowlisted": 0,
+        "skipped_private": 0,
+        "redactions": 0,
+    }
+    click.echo("[sbo] privacy preview (dry-run): no files written")
+    for path in _resolve_export_paths(export_path, []):
+        fmt = (format or _detect_format(path)).lower().replace("_", "-")
+        if fmt == "chatgpt":
+            convos = chatgpt_handler.parse_export(path, account_scope=account_scope)
+        elif fmt == "claude.ai":
+            convos = claude_ai_handler.parse_export(path)
+        else:
+            raise ValueError(
+                f"Privacy filter preview supports chatgpt and claude.ai exports, got {fmt}"
+            )
+        stats: dict[str, int] = {}
+        for _ in iter_filtered_chatgpt_conversations(
+            convos, privacy_filter, dry_run=True, stats=stats
+        ):
+            pass
+        for key in totals:
+            totals[key] += stats.get(key, 0)
+        click.echo(
+            f"  {path.name}: kept {stats['kept']}/{stats['total']} "
+            f"(excluded {stats['skipped_excluded']}, "
+            f"not allowlisted {stats['skipped_not_allowlisted']}, "
+            f"private {stats['skipped_private']}, "
+            f"redactions {stats['redactions']})"
+        )
+    click.echo(
+        f"[sbo] privacy preview total: kept {totals['kept']}/{totals['total']} "
+        f"(excluded {totals['skipped_excluded']}, "
+        f"not allowlisted {totals['skipped_not_allowlisted']}, "
+        f"private {totals['skipped_private']}, "
+        f"redactions {totals['redactions']})"
+    )
+    return []
 
 
 def _ingest_idea_capture(
@@ -982,6 +1071,32 @@ def _mark_needs_summary(brain_path: Path, *, brain_root: Path) -> None:
 @click.option("--account-scope", default=None,
               help="Opaque ChatGPT account namespace; omit only for legacy provisional IDs.")
 @click.option(
+    "--allow-ids",
+    "allow_ids_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),  # type: ignore[type-var]
+    default=None,
+    help="ID list or review CSV whose listed IDs are allowlisted (CSV rows labelled keep).",
+)
+@click.option(
+    "--exclude-ids",
+    "exclude_ids_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),  # type: ignore[type-var]
+    default=None,
+    help="ID list or CSV whose IDs are always skipped; overrides --allow-ids.",
+)
+@click.option(
+    "--private-guard",
+    is_flag=True,
+    default=False,
+    help="Skip conversations that match a private-content category.",
+)
+@click.option(
+    "--require-privacy-filter",
+    is_flag=True,
+    default=False,
+    help="Fail closed unless --allow-ids or --exclude-ids supplies a filter.",
+)
+@click.option(
     "--api-key",
     envvar="ANTHROPIC_API_KEY",
     default="",
@@ -992,7 +1107,10 @@ def _mark_needs_summary(brain_path: Path, *, brain_root: Path) -> None:
     "--dry-run",
     is_flag=True,
     default=False,
-    help="Legacy alias for --mode dry-run. Kept for back-compat.",
+    help=(
+        "Legacy alias for --mode dry-run. "
+        "With a privacy filter option, previews counts without writing."
+    ),
 )
 @click.option(
     "--memories",
@@ -1012,6 +1130,10 @@ def cli(
     dry_run: bool,
     memories_path: Path | None,
     account_scope: str | None,
+    allow_ids_path: Path | None,
+    exclude_ids_path: Path | None,
+    private_guard: bool,
+    require_privacy_filter: bool,
 ) -> None:
     """Ingest AI chat exports into your SBO vaults.
 
@@ -1045,6 +1167,24 @@ def cli(
         sys.exit(1)
 
     normalized_fmt = format_option.lower().replace("_", "-") if format_option else None
+
+    try:
+        privacy_filter = ExportPrivacyFilter.from_options(
+            allow_ids=allow_ids_path,
+            exclude_ids=exclude_ids_path,
+            private_guard=private_guard,
+            require_filter=require_privacy_filter,
+        )
+    except (ValueError, OSError) as error:
+        click.echo(f"[error] {error}", err=True)
+        sys.exit(1)
+
+    if normalized_fmt == "idea-capture" and privacy_filter.active:
+        click.echo(
+            "[error] privacy filter options are not supported for idea-capture",
+            err=True,
+        )
+        sys.exit(1)
 
     if normalized_fmt == "idea-capture":
         if effective_mode != "agent":
@@ -1088,7 +1228,10 @@ def cli(
     if effective_mode == "agent":
         click.echo("[sbo] AGENT mode: stubs written. Run /distill-inbox in your coding-agent.")
     elif effective_mode == "dry-run":
-        click.echo("[sbo] DRY-RUN: no API call; stub summaries; no follow-up expected.")
+        if privacy_filter.active or privacy_filter.configured:
+            click.echo("[sbo] DRY-RUN (privacy preview): no files written.")
+        else:
+            click.echo("[sbo] DRY-RUN: no API call; stub summaries; no follow-up expected.")
 
     results: list[DualWriteResult] = []
     failures: list[str] = []
@@ -1105,6 +1248,7 @@ def cli(
                         memories_path=memories_path,
                         format=format_option,
                         account_scope=account_scope,
+                        privacy_filter=privacy_filter,
                     )
                 )
             except CaptureBatchError as error:
